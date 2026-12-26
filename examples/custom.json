@@ -1,0 +1,13 @@
+{
+    "tasks": [
+	{
+	    "search": {
+		"artist": "Iron Angel"
+	    },
+	    "change": {
+		"year": 2027,
+		"artwork_path": "/home/aiyeohd/pictures/photo_2026-12-26_22-10-27.jpg"
+	    }
+	}
+    ]
+}

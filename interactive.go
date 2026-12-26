@@ -9,38 +9,19 @@ import (
 	"strings"
 )
 
-type MetadataTags struct {
-	Artwork     *[]byte
-	AlbumArtist *string
-	Artist      *string
-	Title       *string
-	Album       *string
-	TrackTotal  *int
-	TrackNumber *int
-	Year        *int
-}
-
 func printMenu() string {
-	return fmt.Sprintln("[0] - AlbumArtist\n[1] - Artist\n[2] - Title\n[3] - Album\n[4] - TrackTotal\n[5] - TrackNumber\n[6] - Year\n[7] - Artwork\n[?] - list\n[n, next] - закончить выбор")
+	return fmt.Sprintln("[0] - AlbumArtist\n[1] - Artist\n[2] - Title\n[3] - Album\n[4] - TrackTotal\n[5] - TrackNumber\n[6] - Year\n[7] - Artwork\n[?] - list\n[n, next] - следующее\n[s, stop] - завершить интерактивный выбор")
 }
 
-func changeDirsPrefix(scanner *bufio.Scanner, dirsPrefix string) (string, error) {
-	fmt.Printf("введите префикс. папки, в названии которых будет этот префикс, будут проверены\nВНИМАНИЕ! ВЫ ВВОДИТЕ КАСТОМНЫЙ ПРЕФИКС, ЕСЛИ ЕГО НЕТ, ПРОГРАММА ПРОСТО ОТРАБОТАЕТ ВПУСТУЮ, ПРОВЕРИТЬ НА ЭТАПЕ ВВОДА НИКАК НЕЛЬЗЯ\nпо дефолту [%s]: ", dirsPrefix)
-
-	if ok := scanner.Scan(); !ok {
-		return "", inpErr
+func expandHomePath(path string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
 	}
 
-	path := scanner.Text()
-	if path == "" {
-		fmt.Printf("введенный путь пуст. выбран дефолтный префикс: [%s]\n\n", dirsPrefix)
-		return dirsPrefix, nil
-	}
+	path = filepath.Join(home, path[2:])
 
-	dirsPrefix = path
-	fmt.Printf("программой будут проверены подпапки с префиксом: [%s]\n\n", dirsPrefix)
-
-	return dirsPrefix, nil
+	return path, nil
 }
 
 func changeMusicDir(scanner *bufio.Scanner, musicDir string) (string, error) {
@@ -56,13 +37,13 @@ func changeMusicDir(scanner *bufio.Scanner, musicDir string) (string, error) {
 		return musicDir, nil
 	}
 
+	var err error
+
 	if strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
+		path, err = expandHomePath(path)
 		if err != nil {
 			return "", err
 		}
-
-		path = filepath.Join(home, path[2:])
 	}
 
 	info, err := os.Stat(path)
@@ -76,7 +57,7 @@ func changeMusicDir(scanner *bufio.Scanner, musicDir string) (string, error) {
 	return musicDir, nil
 }
 
-func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
+func (m *Metadata) Add(scanner *bufio.Scanner) error {
 	fmt.Println(printMenu())
 
 	retry := true
@@ -95,7 +76,11 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			newAlbumArtist := scanner.Text()
 
-			m.AlbumArtist = &newAlbumArtist
+			if newAlbumArtist == "" {
+				fmt.Println("пустое значение. ничего не применилось")
+			} else {
+				m.AlbumArtist = newAlbumArtist
+			}
 		case "1":
 			fmt.Print("введите Artist: ")
 			if ok := scanner.Scan(); !ok {
@@ -103,8 +88,11 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 			}
 
 			newArtist := scanner.Text()
-
-			m.Artist = &newArtist
+			if newArtist == "" {
+				fmt.Println("пустое значение. ничего не применилось")
+			} else {
+				m.Artist = newArtist
+			}
 		case "2":
 			fmt.Print("введите Title: ")
 			if ok := scanner.Scan(); !ok {
@@ -112,8 +100,11 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 			}
 
 			newTitle := scanner.Text()
-
-			m.Title = &newTitle
+			if newTitle == "" {
+				fmt.Println("пустое значение. ничего не применилось")
+			} else {
+				m.Title = newTitle
+			}
 		case "3":
 			fmt.Print("введите Album: ")
 			if ok := scanner.Scan(); !ok {
@@ -121,8 +112,11 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 			}
 
 			newAlbum := scanner.Text()
-
-			m.Album = &newAlbum
+			if newAlbum == "" {
+				fmt.Println("пустое значение. ничего не применилось")
+			} else {
+				m.Album = newAlbum
+			}
 		case "4":
 			fmt.Print("введите TrackTotal: ")
 			if ok := scanner.Scan(); !ok {
@@ -131,10 +125,10 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			newTrackTotal, err := strconv.Atoi(scanner.Text())
 			if err != nil {
-				return err
+				fmt.Printf("произошла ошибка: %s\n", err)
+			} else {
+				m.TrackTotal = newTrackTotal
 			}
-
-			m.TrackTotal = &newTrackTotal
 		case "5":
 			fmt.Print("введите TrackNumber: ")
 			if ok := scanner.Scan(); !ok {
@@ -143,10 +137,10 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			newTrackNumber, err := strconv.Atoi(scanner.Text())
 			if err != nil {
-				return err
+				fmt.Printf("произошла ошибка: %s\n", err)
+			} else {
+				m.TrackNumber = newTrackNumber
 			}
-
-			m.TrackNumber = &newTrackNumber
 		case "6":
 			fmt.Print("введите Year: ")
 			if ok := scanner.Scan(); !ok {
@@ -155,12 +149,12 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			newYear, err := strconv.Atoi(scanner.Text())
 			if err != nil {
-				return err
+				fmt.Printf("произошла ошибка: %s\n", err)
+			} else {
+				m.Year = newYear
 			}
-
-			m.Year = &newYear
 		case "7":
-			fmt.Print("ввудите путь до нового Artwork: ")
+			fmt.Print("введите путь до нового Artwork: ")
 			if ok := scanner.Scan(); !ok {
 				return inpErr
 			}
@@ -169,16 +163,117 @@ func (m *MetadataTags) fillMetadataTags(scanner *bufio.Scanner) error {
 
 			artwork, err := os.ReadFile(newArtworkPath)
 			if err != nil {
-				return err
+				fmt.Printf("произошла ошибка: %s\n", err)
+			} else {
+				m.Artwork = artwork
 			}
-
-			m.Artwork = &artwork
 		case "?":
-			printMenu()
+			fmt.Println(printMenu())
 		case "n", "next":
 			retry = false
+		case "s", "stop":
+			return stopInput
 		}
 	}
+
+	return nil
+}
+
+func changeDefaults(
+	scanner *bufio.Scanner,
+	musicDir, sngsFname, origFname, metaFname *string,
+	filesLimList, filesLimRename, filesLimMeta, maxDepth *int,
+) error {
+	fmt.Printf("директория с музыкой [%s]: ", *musicDir)
+	if !scanner.Scan() {
+		return scanner.Err()
+	}
+	if input := strings.TrimSpace(scanner.Text()); input != "" {
+		if strings.HasPrefix(input, "~/") {
+			var err error
+			input, err = expandHomePath(input)
+			if err != nil {
+				return err
+			}
+		}
+		*musicDir = input
+	}
+
+	fmt.Printf("имя файла со списком песен [%s]: ", *sngsFname)
+	if !scanner.Scan() {
+		return scanner.Err()
+	}
+	if input := strings.TrimSpace(scanner.Text()); input != "" {
+		*sngsFname = input
+	}
+
+	fmt.Printf("имя файла с оригинальными названиями [%s]: ", *origFname)
+	if !scanner.Scan() {
+		return scanner.Err()
+	}
+	if input := strings.TrimSpace(scanner.Text()); input != "" {
+		*origFname = input
+	}
+
+	fmt.Printf("имя файла с названиями из метаданных [%s]: ", *metaFname)
+	if !scanner.Scan() {
+		return scanner.Err()
+	}
+	if input := strings.TrimSpace(scanner.Text()); input != "" {
+		*metaFname = input
+	}
+
+	if *advSettings {
+		fmt.Printf("количество файлов на одну горутину при создании списка [%d]: ", *filesLimList)
+		if !scanner.Scan() {
+			return scanner.Err()
+		}
+		if input := strings.TrimSpace(scanner.Text()); input != "" {
+			n, err := strconv.Atoi(input)
+			if err != nil {
+				return err
+			}
+			*filesLimList = n
+		}
+
+		fmt.Printf("количество файлов на одну горутину при проверке и переименовании [%d]: ", *filesLimRename)
+		if !scanner.Scan() {
+			return scanner.Err()
+		}
+		if input := strings.TrimSpace(scanner.Text()); input != "" {
+			n, err := strconv.Atoi(input)
+			if err != nil {
+				return err
+			}
+			*filesLimRename = n
+		}
+
+		fmt.Printf("количество файлов на одну горутину при изменении метаданных [%d]: ", *filesLimMeta)
+		if !scanner.Scan() {
+			return scanner.Err()
+		}
+		if input := strings.TrimSpace(scanner.Text()); input != "" {
+			n, err := strconv.Atoi(input)
+			if err != nil {
+				return err
+			}
+			*filesLimMeta = n
+		}
+	}
+
+	fmt.Printf("максимальная глубина вложенности [%d]: ", *maxDepth)
+	if !scanner.Scan() {
+		return scanner.Err()
+	}
+	if input := strings.TrimSpace(scanner.Text()); input != "" {
+		n, err := strconv.Atoi(input)
+		if err != nil {
+			return err
+		}
+		*maxDepth = n
+	}
+
+	fmt.Println()
 
 	return nil
 }

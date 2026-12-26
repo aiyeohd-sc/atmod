@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -92,8 +93,11 @@ func checkFileForRename(dirName, fileName, newFileName string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-func checkBeforeRename(dirName string, waitG *sync.WaitGroup, ctx context.Context, skip, limit int) {
+func checkBeforeRename(waitG *sync.WaitGroup, ctx context.Context, w *WorkerData, dirName string, skip, limit int) {
 	defer waitG.Done()
+
+	var buf1 bytes.Buffer
+	var buf2 bytes.Buffer
 
 	files, err := os.ReadDir(dirName)
 	if err != nil {
@@ -119,22 +123,19 @@ func checkBeforeRename(dirName string, waitG *sync.WaitGroup, ctx context.Contex
 					break
 				}
 
-				newFileName := ""
-				newFileName, err = writeMetadataSongName(dirName, file.Name())
-				if err != nil {
-					fmt.Printf("не удалось прочитать метаданные файла %s\n%s\n", filepath.Join(dirName, file.Name()), err)
-					isCheckFailed.Store(true)
-					continue
-				}
-
-				newFileName += ext
-				if ok := checkFileForRename(dirName, file.Name(), newFileName); !ok {
-					fmt.Printf("файл %s не может быть переименован в %s, в папке %s\n", file.Name(), newFileName, dirName)
-					isCheckFailed.Store(true)
-					continue
+				if err := writeTwoNames(&buf1, &buf2, dirName, file.Name(), ext); err != nil {
+					isCheckFailed.Store(false)
 				}
 			}
 		}
+	}
+	if err := writeToFile(w.musicDir, origFname, &buf1); err != nil {
+		fmt.Printf("ошибка при записи в файл %s\n%s", origFname, err)
+		return
+	}
+	if err := writeToFile(w.musicDir, metaFname, &buf2); err != nil {
+		fmt.Printf("ошибка при записи в файл %s\n%s", metaFname, err)
+		return
 	}
 }
 

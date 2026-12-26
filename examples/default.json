@@ -1,0 +1,10 @@
+{
+    "music_dir": "~/music",
+    "orig_fname": "orig_song_names.txt",
+    "meta_fname": "meta_song_names.txt",
+    "sngs_fname": "song_names.txt",
+    "grtns_list": 1000,
+    "grtns_chck": 500,
+    "grtns_meta": 250,
+    "max_depth": 3
+}

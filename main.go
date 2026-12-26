@@ -5,73 +5,85 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	flag "github.com/spf13/pflag"
 )
 
-const modeHelpText = `режимы работы программы:
-1 - создаст 1 файл с оригинальными названиями файлов (без путей)
-2 - создаст 2 файла: с оригинальными названиями файлов и названиями из метаданных (в отличие от --mode 1 путь к файлу из общей музыкальной директории будет записан)
-3 - переименует песни именами, полученными из метаданных. перед запуском --mode 3 требуется запустить --mode 2
-4 - изменение метаданных`
+const listHelpText = "[ОСНОВНОЙ РЕЖИМ] собирает названия музыкальных файлов в текстовый файл"
+const renameHelpText = "[ОСНОВНОЙ РЕЖИМ] переименовывает музыкальные файлы по метаданным"
+const changeHelpText = "[ОСНОВНОЙ РЕЖИМ] изменяет метаданные музыкальных файлов"
 
-const printHelpText = "нужен, чтобы просто вывести все поля подходящих под фильтр файлов. работает только в --mode 4"
+const printHelpText = "вывести метаданные в консоль вместо их изменения (только с --change-metadata)"
+const interactiveHelpText = "задать настройки вручную, игнорируя default.json"
+const normalizeHelpText = "нормализовать названия файлов или метаданные"
+const yesHelpText = "автоматически подтверждать все запросы [y/N]"
+const advHelpText = "включить в интерактивном вводе настройки для опытных пользователей"
+const fileHelpText = "ввести путь до custom.json и получить из него данные для изменения метаданных"
 
-const defaultHelpText = "убирает интерактивный выбор директорий, подставляя дефолтные значения"
+var (
+	isCheckFailed atomic.Bool
 
-const (
-	creatingOrigFileName = "orig_song_names.txt"
-	creatingMetaFileName = "meta_song_names.txt"
-	justSongNamesFile    = "song_names.txt"
+	printFlag     = flag.BoolP("print", "p", false, printHelpText)
+	interactive   = flag.BoolP("interactive", "i", false, interactiveHelpText)
+	listSongs     = flag.BoolP("list", "l", false, listHelpText)
+	renameSongs   = flag.BoolP("rename", "r", false, renameHelpText)
+	chMetadataFlg = flag.BoolP("change-metadata", "c", false, changeHelpText)
+	normalize     = flag.BoolP("normalize", "n", false, normalizeHelpText)
+	yesFlag       = flag.BoolP("yes", "y", false, yesHelpText)
+	advSettings   = flag.BoolP("advanced", "a", false, advHelpText)
+	customFile    = flag.StringP("file", "f", "", fileHelpText)
+
+	filesLimList   = 1000
+	filesLimRename = 500
+	filesLimMeta   = 250
+	origFname      = "orig_song_names.txt"
+	metaFname      = "meta_song_names.txt"
+	sngsFname      = "song_names.txt"
+
+	wg sync.WaitGroup
 )
 
-var searchTags MetadataTags
-var changeTags MetadataTags
+func runRenameSong(dirName, fileName, ext string) error {
+	newFileName, err := generateMetadataSongName(dirName, fileName, *normalize)
+	if err != nil {
+		return err
+	}
 
-var isCheckFailed atomic.Bool
+	newFileName += ext
 
-var modeFlag = flag.Int("mode", 0, modeHelpText)
-var printFlag = flag.Bool("print", false, printHelpText)
-var defaultFlag = flag.Bool("default", false, defaultHelpText)
+	replaceOriginalName(dirName, fileName, newFileName, ext)
 
-var wg sync.WaitGroup
-
-func sanitizeFileName(name string) string {
-	replacer := strings.NewReplacer(
-		"/", "-",
-		"\x00", "",
-		"\n", " ",
-		"\r", " ",
-		"\"", "",
-		"*", " ",
-		":", "",
-		"<", " ",
-		">", " ",
-		"?", "",
-		"\\", "-",
-		"|", "-",
-	)
-
-	return replacer.Replace(name)
+	return nil
 }
 
-func workWithDir(musicDir, dirName string, waitG *sync.WaitGroup, ctx context.Context, skip, limit int) {
+func workWithDir(
+	waitG *sync.WaitGroup,
+	ctx context.Context,
+	w *WorkerData,
+	dirName string,
+	skip, limit int,
+) {
 	defer waitG.Done()
 
-	var buf1 bytes.Buffer
-	var buf2 bytes.Buffer
+	var buf bytes.Buffer
 
 	files, err := os.ReadDir(dirName)
 	if err != nil {
 		fmt.Printf("не удалось прочитать данные из директории: [%s]\n%s\n", dirName, err)
+		return
+	}
+
+	if *chMetadataFlg && w.tasks == nil {
 		return
 	}
 
@@ -92,149 +104,62 @@ func workWithDir(musicDir, dirName string, waitG *sync.WaitGroup, ctx context.Co
 					break
 				}
 
-				switch *modeFlag {
-				case 1:
-					buf1.WriteString(file.Name())
-					buf1.WriteByte('\n')
-				case 2:
-					origFileName := ""
-					metaFileName := ""
-
-					metaFileName, err = writeMetadataSongName(dirName, file.Name())
-					if err != nil {
+				if *listSongs {
+					buf.WriteString(file.Name())
+					buf.WriteByte('\n')
+				} else if *renameSongs {
+					if err := runRenameSong(dirName, file.Name(), ext); err != nil {
 						fmt.Printf("не удалось прочитать метаданные файла %s\n%s\n", filepath.Join(dirName, file.Name()), err)
 						continue
 					}
-
-					metaFileName = filepath.Join(dirName, metaFileName) + ext
-					origFileName = filepath.Join(dirName, file.Name())
-
-					buf1.WriteString(origFileName)
-					buf1.WriteByte('\n')
-
-					buf2.WriteString(metaFileName)
-					buf2.WriteByte('\n')
-				case 3:
-					newFileName, err := writeMetadataSongName(dirName, file.Name())
-					if err != nil {
-						fmt.Printf("не удалось прочитать метаданные файла %s\n%s", filepath.Join(dirName, file.Name()), err)
-						continue
+				} else if *chMetadataFlg {
+					if *normalize {
+						if err := normalizeMetadata(dirName, file.Name()); err != nil {
+							fmt.Printf("ошибка при нормализации метаданных файла %s!\n%s", filepath.Join(dirName, file.Name()), err)
+							continue
+						}
 					}
 
-					newFileName += ext
+					for i := range w.tasks.Tasks {
+						task := &w.tasks.Tasks[i]
 
-					replaceOriginalName(dirName, file.Name(), newFileName, ext)
-				case 4:
-					if err := normalizeMetadata(dirName, file.Name()); err != nil {
-						fmt.Printf("ошибка при нормализации метаданных файла %s!\n%s", filepath.Join(dirName, file.Name()), err)
-						continue
-					}
-
-					if err := changeMetadata(dirName, file.Name(), &searchTags, &changeTags, *printFlag); err != nil {
-						fmt.Printf("ошибка при изменении метаданных файла %s\n%s", filepath.Join(dirName, file.Name()), err)
-						continue
+						if err := changeMetadata(dirName, file.Name(), &task.Search, &task.Change, *printFlag); err != nil {
+							fmt.Printf("ошибка при изменении метаданных файла %s\n%s", filepath.Join(dirName, file.Name()), err)
+							continue
+						}
 					}
 				}
 			}
 		}
 	}
-	switch *modeFlag {
-	case 1:
-		if err := writeToFile(musicDir, justSongNamesFile, buf1); err != nil {
-			fmt.Printf("ошибка при записи в файл %s\n%s", justSongNamesFile, err)
-			return
-		}
-	case 2:
-		if err := writeToFile(musicDir, creatingOrigFileName, buf1); err != nil {
-			fmt.Printf("ошибка при записи в файл %s\n%s", creatingOrigFileName, err)
-			return
-		}
-		if err := writeToFile(musicDir, creatingMetaFileName, buf2); err != nil {
-			fmt.Printf("ошибка при записи в файл %s\n%s", creatingMetaFileName, err)
+	if *listSongs {
+		if err := writeToFile(w.musicDir, sngsFname, &buf); err != nil {
+			fmt.Printf("ошибка при записи в файл %s\n%s", sngsFname, err)
 			return
 		}
 	}
 }
 
-func pickWhatToChange(scanner *bufio.Scanner) error {
-	fmt.Println("выберите, по каким полям метаданных будут искаться песни для совпадения")
-	if err := searchTags.fillMetadataTags(scanner); err != nil {
-		return err
-	}
-	if !*printFlag {
-		fmt.Println()
-		fmt.Println("выберите, какие поля изменятся, и введите данные для изменения")
-		if err := changeTags.fillMetadataTags(scanner); err != nil {
+func addTask(scanner *bufio.Scanner, tasks *Tasks) error {
+	retry := true
+	for retry {
+		var pair Pair
+		fmt.Println("вводите данные для изменения/чтения метаданных.")
+		fmt.Println("выберите, по каким полям метаданных будут искаться песни для совпадения")
+		if err := pair.Search.Add(scanner); err != nil {
 			return err
 		}
-	}
 
-	fmt.Print("вы точно хотите поменять метаданные файлов? [y/N]: ")
-
-	if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "y" {
-		return fmt.Errorf("отмена изменений метаданных")
-	}
-
-	return nil
-}
-
-func runChecks(wg *sync.WaitGroup, scanner *bufio.Scanner, musicDir string, maxDepth int) error {
-	ok, err := checkDuplicates(false, filepath.Join(musicDir, creatingOrigFileName), scanner)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("есть дубликаты в %s", filepath.Join(musicDir, creatingOrigFileName))
-	}
-
-	ok, err = checkDuplicates(false, filepath.Join(musicDir, creatingMetaFileName), scanner)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("есть дубликаты в %s", filepath.Join(musicDir, creatingMetaFileName))
-	}
-
-	dirs, err := findDirs(musicDir, maxDepth)
-	if err != nil {
-		fmt.Printf("не удалось получить список директорий\n%s", err)
-		os.Exit(1)
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-
-	fmt.Println("запуск проверки на переименование")
-
-	for dir, count := range dirs {
-		if count == 0 {
-			continue
+		if !*printFlag {
+			fmt.Println()
+			fmt.Println("выберите, какие поля изменятся, и введите данные для изменения")
+			if err := pair.Change.Add(scanner); err != nil {
+				return err
+			}
 		}
-
-		countGoroutines := (count + 499) / 500
-		filesPerGoroutine := (count + countGoroutines - 1) / countGoroutines
-
-		skip := 0
-		for i := range countGoroutines {
-			skip = i * filesPerGoroutine
-			wg.Add(1)
-			go checkBeforeRename(dir, wg, ctx, skip, filesPerGoroutine)
-		}
+		fmt.Println("ввод структуры закончен")
+		tasks.Tasks = append(tasks.Tasks, pair)
 	}
-
-	wg.Wait()
-
-	ctxErr := ctx.Err()
-	stop()
-
-	if ctxErr != nil {
-		return ctxErr
-	}
-
-	if isCheckFailed.Load() {
-		return fmt.Errorf("нет возможности безопасно переименовать все файлы. разрешите конфликты вручную")
-	}
-
-	fmt.Print("вы точно хотите переименовать названия файлов? [y/N]: ")
 
 	return nil
 }
@@ -261,8 +186,8 @@ func findDirs(root string, maxDepth int) (map[string]int, error) {
 			depth = strings.Count(rel, string(os.PathSeparator)) + 1
 		}
 
-		if depth > maxDepth {
-			fmt.Printf("директория %s не будет учитываться. слишком большой уровень вложенности", path)
+		if depth > int(maxDepth) {
+			fmt.Printf("директория %s не будет учитываться. слишком большой уровень вложенности\n", path)
 			return filepath.SkipDir
 		}
 
@@ -285,96 +210,189 @@ func findDirs(root string, maxDepth int) (map[string]int, error) {
 	return dirs, err
 }
 
+func runGoroutines(
+	fn func(*sync.WaitGroup, context.Context, *WorkerData, string, int, int),
+	dirs map[string]int,
+	limit int,
+	wd *WorkerData,
+) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+
+	for dir, count := range dirs {
+		if count == 0 {
+			continue
+		}
+
+		countGoroutines := (count + limit - 1) / limit
+		filesPerGoroutine := (count + countGoroutines - 1) / countGoroutines
+
+		skip := 0
+		for i := range countGoroutines {
+			skip = i * filesPerGoroutine
+			wg.Add(1)
+			go fn(&wg, ctx, wd, dir, skip, filesPerGoroutine)
+		}
+	}
+
+	wg.Wait()
+
+	ctxErr := ctx.Err()
+	stop()
+
+	if ctxErr != nil {
+		return ctxErr
+	}
+
+	return nil
+}
+
+func (d *Defaults) Apply(
+	musicDir, origFname, metaFname, sngsFname *string,
+	filesLimList, filesLimRename, filesLimMeta, maxDepth *int,
+) {
+	if d.MusicDir != "" {
+		*musicDir = d.MusicDir
+	}
+	if d.OrigFname != "" {
+		*origFname = d.OrigFname
+	}
+	if d.MetaFname != "" {
+		*metaFname = d.MetaFname
+	}
+	if d.SngsFname != "" {
+		*sngsFname = d.SngsFname
+	}
+	if d.GrtnsList != 0 {
+		*filesLimList = d.GrtnsList
+	}
+	if d.GrtnsCheck != 0 {
+		*filesLimRename = d.GrtnsCheck
+	}
+	if d.GrtnsMeta != 0 {
+		*filesLimMeta = d.GrtnsMeta
+	}
+	if d.MaxDepth != 0 {
+		*maxDepth = d.MaxDepth
+	}
+}
+
 func main() {
-	var err error
-	maxDepth := 10
+	var (
+		cfg      Defaults
+		cfgPath  string
+		musicDir string
+		tasks    Tasks
+		maxDepth = 10
+	)
+
 	scanner := bufio.NewScanner(os.Stdin)
-	musicDir := "/sdcard/Music/downloaded_music"
 
 	flag.Parse()
-	switch *modeFlag {
-	case 0:
-		fmt.Println("программа не работает без заданных флагов")
-		return
-	case 1:
-		if *defaultFlag {
-			fmt.Printf("выбрана дефолтная директория: [%s]\n", musicDir)
-		} else {
-			musicDir, err = changeMusicDir(scanner, musicDir)
-			if err != nil {
-				fmt.Printf("не удалось поменять musicDir [%s]\n%s\n", musicDir, err)
-				os.Exit(1)
+
+	if !*listSongs && !*renameSongs && !*chMetadataFlg {
+		fmt.Println("для работы программы запустите ее с 1 из этих флагов: --list, --change-metadata, --rename")
+		os.Exit(1)
+	} else if *listSongs && *renameSongs {
+		fmt.Println("для корректной работы программы, запускайте ее только с 1 из флагов: --list, --change-metadata, --rename")
+		os.Exit(1)
+	} else if *listSongs && *chMetadataFlg {
+		fmt.Println("для корректной работы программы, запускайте ее только с 1 из флагов: --list, --change-metadata, --rename")
+		os.Exit(1)
+	} else if *renameSongs && *chMetadataFlg {
+		fmt.Println("для корректной работы программы, запускайте ее только с 1 из флагов: --list, --change-metadata, --rename")
+		os.Exit(1)
+	}
+
+	if *interactive {
+		err := changeDefaults(
+			scanner,
+			&musicDir,
+			&sngsFname,
+			&origFname,
+			&metaFname,
+			&filesLimList,
+			&filesLimRename,
+			&filesLimMeta,
+			&maxDepth,
+		)
+		if err != nil {
+			fmt.Printf("не удалось поменять дефолтные значения\n%s\n", err)
+			os.Exit(1)
+		}
+	} else {
+		if runtime.GOOS == "linux" {
+			if _, err := os.Stat("/usr/share/atmod/default.json"); err == nil {
+				cfgPath = "/usr/share/atmod"
 			}
 		}
 
-		if err := os.WriteFile(filepath.Join(musicDir, justSongNamesFile), nil, 0644); err != nil {
-			fmt.Printf("не удалось создать файл [%s]\n%s", justSongNamesFile, err)
+		UserConfigDir, err := os.UserConfigDir()
+		if err != nil {
+			fmt.Printf("не удалось получить дефолтную пользовательскую директорию\n%s\n", err)
 			os.Exit(1)
 		}
-	case 2:
-		if *defaultFlag {
-			fmt.Printf("выбрана дефолтная директория: [%s]\n", musicDir)
-		} else {
-			musicDir, err = changeMusicDir(scanner, musicDir)
-			if err != nil {
-				fmt.Printf("не удалось поменять musicDir [%s]\n%s\n", musicDir, err)
-				os.Exit(1)
-			}
+		
+		if _, err := os.Stat(filepath.Join(UserConfigDir, "atmod", "default.json")); err == nil {
+			cfgPath = filepath.Join(UserConfigDir, "atmod")
+		}
+			
+		if cfgPath == "" {
+			fmt.Println("не удалось найти пользовательский конфиг")
+			os.Exit(1)
 		}
 
-		if err := os.WriteFile(filepath.Join(musicDir, creatingOrigFileName), nil, 0644); err != nil {
-			fmt.Printf("не удалось создать файл [%s]\n%s", creatingOrigFileName, err)
+		cfg.Apply(
+			&musicDir, &origFname, &metaFname, &sngsFname,
+			&filesLimList, &filesLimRename, &filesLimMeta, &maxDepth,
+		)
+	}
+
+	if *customFile != "" && *chMetadataFlg {
+		if err := tasks.Parse(*customFile); err != nil {
+			fmt.Printf("ошибка при чтении конфигурационного файла: %s\n", err)
 			os.Exit(1)
 		}
-		if err := os.WriteFile(filepath.Join(musicDir, creatingMetaFileName), nil, 0644); err != nil {
-			fmt.Printf("не удалось создать файл [%s]\n%s", creatingMetaFileName, err)
+	}
+
+	wd := WorkerData{
+		musicDir: musicDir,
+		tasks:    &tasks,
+	}
+
+	if *listSongs {
+		if err := os.WriteFile(filepath.Join(musicDir, sngsFname), nil, 0644); err != nil {
+			fmt.Printf("не удалось создать файл [%s]\n%s", sngsFname, err)
 			os.Exit(1)
 		}
-	case 3:
-		if *defaultFlag {
-			fmt.Printf("выбрана дефолтная директория: [%s]\n", musicDir)
-		} else {
-			musicDir, err = changeMusicDir(scanner, musicDir)
-			if err != nil {
-				fmt.Printf("не удалось поменять musicDir [%s]\n%s\n", musicDir, err)
-				os.Exit(1)
-			}
+	} else if *renameSongs {
+		if err := os.WriteFile(filepath.Join(musicDir, origFname), nil, 0644); err != nil {
+			fmt.Printf("не удалось создать файл [%s]\n%s", origFname, err)
+			os.Exit(1)
+		}
+		if err := os.WriteFile(filepath.Join(musicDir, metaFname), nil, 0644); err != nil {
+			fmt.Printf("не удалось создать файл [%s]\n%s", metaFname, err)
+			os.Exit(1)
 		}
 
 		isCheckFailed.Store(false)
-
-		if err := runChecks(&wg, scanner, musicDir, maxDepth); err != nil {
-			if errors.Is(err, context.Canceled) {
-				fmt.Println("проверка прервана")
-				os.Exit(130)
-			}
-
-			fmt.Printf("проверка перед переименованием завершилась неуспешно\n%s", err)
-			os.Exit(1)
-		}
-
-		if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "y" {
-			fmt.Println("переименование отменено")
-			return
-		}
-	case 4:
-		if *defaultFlag {
-			fmt.Printf("выбрана дефолтная директория: [%s]\n", musicDir)
-		} else {
-			musicDir, err = changeMusicDir(scanner, musicDir)
-			if err != nil {
-				fmt.Printf("не удалось поменять musicDir [%s]\n%s\n", musicDir, err)
-				os.Exit(1)
+	} else if *chMetadataFlg && *interactive {
+		var err error
+		for err == nil {
+			if err = addTask(scanner, &tasks); err != nil {
+				if !errors.Is(err, stopInput) {
+					fmt.Printf("не удалось выбрать изменения в метаданных\n%s", err)
+					os.Exit(1)
+				}
 			}
 		}
 
-		if err := pickWhatToChange(scanner); err != nil {
-			fmt.Printf("не удалось выбрать изменения в метаданных\n%s", err)
-			os.Exit(1)
+		if !*yesFlag && !*printFlag {
+			fmt.Print("вы точно хотите поменять метаданные файлов? [y/N]: ")
+
+			if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "y" {
+				fmt.Println("отмена изменений метаданных")
+			}
 		}
-	default:
-		fmt.Printf("неверный аргумент для флага mode: %d (допустимо 0..4)\n", *modeFlag)
-		os.Exit(1)
 	}
 
 	fmt.Println("идет обход директорий...")
@@ -385,36 +403,75 @@ func main() {
 		os.Exit(1)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if *renameSongs {
+		fmt.Println("идет проверка перед переименованием...")
+
+		if err := runGoroutines(checkBeforeRename, dirs, filesLimRename, &wd); err != nil {
+			if errors.Is(err, context.Canceled) {
+				fmt.Println("\nпроверка прервана пользователем")
+				os.Exit(130)
+			}
+
+			fmt.Printf("проверка перед переименованием завершилась неуспешно\n%s", err)
+			os.Exit(1)
+		}
+
+		if isCheckFailed.Load() {
+			fmt.Printf("нет возможности безопасно переименовать все файлы. разрешите конфликты вручную")
+			os.Exit(1)
+		}
+
+		ok, err := checkDuplicates(false, filepath.Join(musicDir, origFname), scanner)
+		if err != nil {
+			fmt.Printf("ошибка при проверке дубликатов в %s\n%s\n", filepath.Join(musicDir, origFname), err)
+			os.Exit(1)
+		}
+		if !ok {
+			fmt.Printf("есть дубликаты в %s", filepath.Join(musicDir, origFname))
+			os.Exit(1)
+		}
+
+		ok, err = checkDuplicates(false, filepath.Join(musicDir, metaFname), scanner)
+		if err != nil {
+			fmt.Printf("ошибка при проверке дубликатов в %s\n%s\n", filepath.Join(musicDir, metaFname), err)
+			os.Exit(1)
+		}
+		if !ok {
+			fmt.Printf("есть дубликаты в %s", filepath.Join(musicDir, metaFname))
+			os.Exit(1)
+		}
+
+		if *interactive || (!*yesFlag && !*interactive) {
+			fmt.Print("вы точно хотите переименовать названия файлов? [y/N]: ")
+
+			if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "y" {
+				fmt.Println("переименование отменено")
+				return
+			}
+		}
+	}
 
 	fmt.Println("программа начала основную работу")
 	timeStart := time.Now()
 	defer func() {
-		fmt.Printf("время работы: %v\n", time.Since(timeStart))
+		fmt.Printf("время основной работы: %v\n", time.Since(timeStart))
 	}()
 
-	for dir, count := range dirs {
-		if count == 0 {
-			continue
-		}
+	var filesLim int
 
-		countGoroutines := (count + 499) / 500
-		filesPerGoroutine := (count + countGoroutines - 1) / countGoroutines
-
-		skip := 0
-		for i := range countGoroutines {
-			skip = i * filesPerGoroutine
-			wg.Add(1)
-			go workWithDir(musicDir, dir, &wg, ctx, skip, filesPerGoroutine)
-		}
+	if *listSongs {
+		filesLim = filesLimList
+	} else if *renameSongs {
+		filesLim = filesLimRename
+	} else if *chMetadataFlg {
+		filesLim = filesLimMeta
 	}
 
-	wg.Wait()
+	err = runGoroutines(workWithDir, dirs, filesLim, &wd)
 
-	ctxErr := ctx.Err()
-	stop()
-
-	if ctxErr != nil {
-		fmt.Println("\nоперация прервана пользователем")
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			fmt.Println("\nоперация прервана пользователем")
+		}
 	}
 }

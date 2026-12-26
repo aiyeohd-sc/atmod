@@ -1,4 +1,6 @@
 github.com/simonhull/audiometa v0.16.1 h1:KxdXu5UGsNrs7aYinusOun4Ur+q2bNE2BfDdBVGFcyY=
 github.com/simonhull/audiometa v0.16.1/go.mod h1:L3JUXZsQCw1p3LTlil5J0OITHxy1+i1AKY0uEzuruq8=
+github.com/spf13/pflag v1.1.0 h1:6W6MbVUrnMb8PEhjkqwsVLY7ryuzRfFHF4mQd7L94ag=
+github.com/spf13/pflag v1.1.0/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
 golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
