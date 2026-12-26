@@ -274,6 +274,9 @@ func (d *Defaults) Apply(
 	if d.MaxDepth != 0 {
 		*maxDepth = d.MaxDepth
 	}
+	if d.NotNrmlze != nil {
+		dontNormalizeArtists = d.NotNrmlze
+	}
 }
 
 func main() {
@@ -331,11 +334,11 @@ func main() {
 			fmt.Printf("не удалось получить дефолтную пользовательскую директорию\n%s\n", err)
 			os.Exit(1)
 		}
-		
+
 		if _, err := os.Stat(filepath.Join(UserConfigDir, "atmod", "default.json")); err == nil {
 			cfgPath = filepath.Join(UserConfigDir, "atmod")
 		}
-			
+
 		if cfgPath == "" {
 			fmt.Println("не удалось найти пользовательский конфиг")
 			os.Exit(1)

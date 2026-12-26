@@ -1,14 +1,15 @@
 package main
 
 type Defaults struct {
-	MusicDir   string `json:"music_dir"`
-	OrigFname  string `json:"orig_fname"`
-	MetaFname  string `json:"meta_fname"`
-	SngsFname  string `json:"sngs_fname"`
-	GrtnsList  int    `json:"grtns_list"`
-	GrtnsCheck int    `json:"grtns_chck"`
-	GrtnsMeta  int    `json:"grtns_meta"`
-	MaxDepth   int    `json:"max_depth"`
+	MusicDir   string   `json:"music_dir"`
+	OrigFname  string   `json:"orig_fname"`
+	MetaFname  string   `json:"meta_fname"`
+	SngsFname  string   `json:"sngs_fname"`
+	GrtnsList  int      `json:"grtns_list"`
+	GrtnsCheck int      `json:"grtns_chck"`
+	GrtnsMeta  int      `json:"grtns_meta"`
+	MaxDepth   int      `json:"max_depth"`
+	NotNrmlze  []string `json:"dont_normalize"`
 }
 
 type Metadata struct {

@@ -13,6 +13,7 @@ import (
 )
 
 var mutex sync.Mutex
+var dontNormalizeArtists []string
 
 func sanitizeFileName(name string) string {
 	replacer := strings.NewReplacer(
@@ -34,8 +35,10 @@ func sanitizeFileName(name string) string {
 }
 
 func normalizeArtist(name string) string {
-	if name == "SDI" || name == "OZ" || name == "Tony MacAlpine" || name == "NME" {
-		return name
+	for _, entry := range dontNormalizeArtists {
+		if strings.EqualFold(name, entry) {
+			return name
+		}
 	}
 
 	var builder strings.Builder
