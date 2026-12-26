@@ -304,6 +304,9 @@ func main() {
 	} else if *renameSongs && *chMetadataFlg {
 		fmt.Println("для корректной работы программы, запускайте ее только с 1 из флагов: --list, --change-metadata, --rename")
 		os.Exit(1)
+	} else if *chMetadataFlg && !*interactive && *customFile == "" {
+		fmt.Println("для изменения метаданных либо введите их интерактивно (-i, --interactive) либо задайте путь до custom.json (-f, --file)")
+		os.Exit(1)
 	}
 
 	if *interactive {
@@ -340,7 +343,12 @@ func main() {
 		}
 
 		if cfgPath == "" {
-			fmt.Println("не удалось найти пользовательский конфиг")
+			fmt.Printf("не удалось найти пользовательский конфиг. поиск велся по пути [%s]\nесли там нет файла default.json - положите его туда\n", filepath.Join(UserConfigDir, "atmod"))
+			os.Exit(1)
+		}
+
+		if err := cfg.Parse(cfgPath); err != nil {
+			fmt.Printf("ошибка парсинга конфига: %s\n", err)
 			os.Exit(1)
 		}
 
