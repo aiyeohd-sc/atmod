@@ -105,7 +105,7 @@ atmod -cia
     "grtns_chck": 500,
     "grtns_meta": 250,
     "max_depth": 10,
-    "dont_normalize: ["SDI", "tone macAlpine", "tOxIk"]
+    "dont_normalize": ["SDI", "tone macAlpine", "tOxIk"]
 }
 ```
 
